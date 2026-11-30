@@ -581,7 +581,7 @@
     <div style="margin-top:16px;padding-top:10px;border-top:1px dashed var(--border-dashed);display:flex;flex-direction:column;gap:8px;font-size:0.75rem;color:var(--text-light);">
       <button class="btn btn-mint btn-sm" style="width:100%;font-size:0.8rem;padding:7px 10px;" onclick="openGuideModal()">📖 操作手冊（快速上手指南）</button>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>版本：v5.3.1｜<span id="storageUsageText">空間計算中...</span></span>
+        <span>版本：v5.3.2｜<span id="storageUsageText">空間計算中...</span></span>
         <button class="btn btn-outline btn-sm" style="font-size:0.72rem;padding:4px 8px;" onclick="archiveOldDetails()">🗜️ 壓縮前年以前明細</button>
       </div>
       <button class="btn btn-outline btn-sm" style="width:100%;font-size:0.72rem;padding:5px 8px;" onclick="forceAppUpdate()">🔄 強制檢查更新（清除快取重載）</button>
@@ -3542,9 +3542,7 @@
   })();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    const swCode = `self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||!e.request.url.startsWith(self.location.origin)||e.request.url.includes('?'))return;e.respondWith(caches.open('journal-v5-3-1').then(c=>c.match(e.request).then(r=>{const net=fetch(e.request).then(res=>{if(res&&res.ok)c.put(e.request,res.clone());return res;}).catch(()=>r);return r||net;})));});`;
-    const swUrl = URL.createObjectURL(new Blob([swCode], { type: 'application/javascript' }));
-    navigator.serviceWorker.register(swUrl).finally(() => URL.revokeObjectURL(swUrl)).catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=journal-v5-3-2').catch(() => {});
   }
 
   window.addEventListener('pageshow', () => {
