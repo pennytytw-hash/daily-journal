@@ -1754,8 +1754,10 @@
   }
 
   function updateQuote(force) {
+    const savedStyle = localStorage.getItem('cute_journal_quote_style');
+    if (savedStyle && quotesDB[savedStyle]) currentQuoteStyle = savedStyle;
     const sel = document.getElementById('quoteStyleSelect');
-    if (sel) sel.value = currentQuoteStyle;
+    if (sel && sel.value !== currentQuoteStyle) sel.value = currentQuoteStyle;
     const stylePack = quotesDB[currentQuoteStyle] || quotesDB.warm;
     const streak = calcStreak();
     const countedTasks = getTasks().filter(t => isDailyCountedTask(t, currentDate));
@@ -3545,6 +3547,12 @@
     navigator.serviceWorker.register(swUrl).finally(() => URL.revokeObjectURL(swUrl)).catch(() => {});
   }
 
+  window.addEventListener('pageshow', () => {
+    const savedStyle = localStorage.getItem('cute_journal_quote_style');
+    if (savedStyle && quotesDB[savedStyle]) currentQuoteStyle = savedStyle;
+    const sel = document.getElementById('quoteStyleSelect');
+    if (sel) sel.value = currentQuoteStyle;
+  });
   window.addEventListener('hashchange', checkUrlSync);
   checkUrlSync();
   render();
