@@ -44,6 +44,17 @@
     border: 1.5px solid #cce3d4; color: #3d7a56; font-size: 0.8rem; font-weight: 700;
     padding: 3px 10px; border-radius: 20px;
   }
+  .weather-badge {
+    display: inline-flex; align-items: center; gap: 4px; background: #eef7fb;
+    border: 1.5px solid #bce0f0; color: #2b6885; font-size: 0.78rem; font-weight: 700;
+    padding: 3px 9px; border-radius: 20px; cursor: pointer; transition: 0.2s;
+  }
+  .weather-badge:hover { background: #e1f1f8; transform: translateY(-1px); }
+  .weather-day-card {
+    background: #fcfaf7; border: 1.5px solid #eadad0; border-radius: 14px;
+    padding: 10px 12px; margin-top: 8px; text-align: left;
+  }
+  .weather-day-card.is-today { background: #f3f9fc; border-color: #bce0f0; }
   .active-proj-bar.milestone-ready {
     background: linear-gradient(135deg, #fff7d6, #fce181);
     border-color: #e0a958;
@@ -436,6 +447,9 @@
   <div class="washi-tape"></div>
   <header>
     <h1>🧸 每日目標小手帳</h1>
+    <div id="weatherRow" style="display:none;justify-content:center;margin-bottom:6px;">
+      <span id="weatherBadge" class="weather-badge" onclick="openWeatherModal()" title="點擊查看今明後三日預報與著裝建議">🌤️ 載入中...</span>
+    </div>
     <div class="meta-badges-row">
       <span class="active-proj-bar" id="activeProjBar">🎯 <span id="activeProjName">初始目標專案</span></span>
       <span id="streakBadge" class="streak-badge">🔥 連續達標 0 天</span>
@@ -581,7 +595,7 @@
     <div style="margin-top:16px;padding-top:10px;border-top:1px dashed var(--border-dashed);display:flex;flex-direction:column;gap:8px;font-size:0.75rem;color:var(--text-light);">
       <button class="btn btn-mint btn-sm" style="width:100%;font-size:0.8rem;padding:7px 10px;" onclick="openGuideModal()">📖 操作手冊（快速上手指南）</button>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>版本：v5.3.2｜<span id="storageUsageText">空間計算中...</span></span>
+        <span>版本：v5.4｜<span id="storageUsageText">空間計算中...</span></span>
         <button class="btn btn-outline btn-sm" style="font-size:0.72rem;padding:4px 8px;" onclick="archiveOldDetails()">🗜️ 壓縮前年以前明細</button>
       </div>
       <button class="btn btn-outline btn-sm" style="width:100%;font-size:0.72rem;padding:5px 8px;" onclick="forceAppUpdate()">🔄 強制檢查更新（清除快取重載）</button>
@@ -634,6 +648,7 @@
         <li><b>焦點置頂：</b>點擊任務左側 <b>☆</b> 可設為「今日焦點」置頂高亮，再點一次即可歸回原位。</li>
         <li><b>次數計數：</b>有設定目標次數的項目，點 <b>＋1</b> 累計進度，點擊數字（如 <code>1/3</code>）可手動輸入或歸零。</li>
         <li><b>能量與小結：</b>完成度旁可切換今日能量狀態（滿血／平穩／低電量）；清單最下方可寫下今日一句話小結。</li>
+        <li><b>天氣與著裝：</b>首頁頂部顯示今日氣溫與降雨機率，點擊可查看今、明、後三日預報、切換所在縣市與每日著裝帶傘建議。</li>
       </ul>
     </div>
     <div class="setting-section" style="line-height:1.65;font-size:0.84rem;">
@@ -676,6 +691,20 @@
       <button class="btn btn-outline btn-sm" style="flex-shrink:0;white-space:nowrap;" onclick="closeAllModals()">✕ 稍後</button>
     </div>
     <div id="milestoneModalBody" style="margin-top:10px;line-height:1.6;font-size:0.88rem;"></div>
+  </div>
+</div>
+<div class="modal" id="weatherModal" onclick="if(event.target===this) closeAllModals()">
+  <div class="modal-box">
+    <div class="modal-header-sticky">
+      <h3 style="margin:0;">🌤️ 三日天氣與著裝建議</h3>
+      <button class="btn btn-outline btn-sm" onclick="closeAllModals()">✕ 關閉</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;background:#fdf6ef;padding:8px 10px;border-radius:12px;border:1.5px solid #f0dfd1;">
+      <span style="font-size:0.84rem;font-weight:700;">📍 所在縣市：</span>
+      <select id="weatherCitySelect" onchange="changeWeatherCity(this.value)" style="flex:1;padding:4px 8px;font-size:0.84rem;"></select>
+      <button class="btn btn-mint btn-sm" onclick="fetchWeatherForecast(true)">🔄 更新</button>
+    </div>
+    <div id="weatherModalBody" style="margin-top:6px;"></div>
   </div>
 </div>
 
@@ -952,6 +981,143 @@
       localStorage.setItem('cute_journal_v4_gov_calendar', JSON.stringify(govCalendarMap));
       updateStorageUsageDisplay();
     }
+  const twCities = [
+    { id: 'taipei', name: '台北市', lat: 25.04, lon: 121.56 },
+    { id: 'newtaipei', name: '新北市', lat: 25.01, lon: 121.46 },
+    { id: 'keelung', name: '基隆市', lat: 25.13, lon: 121.74 },
+    { id: 'taoyuan', name: '桃園市', lat: 24.99, lon: 121.30 },
+    { id: 'hsinchu_c', name: '新竹市', lat: 24.80, lon: 120.97 },
+    { id: 'hsinchu_d', name: '新竹縣', lat: 24.83, lon: 121.01 },
+    { id: 'miaoli', name: '苗栗縣', lat: 24.56, lon: 120.82 },
+    { id: 'taichung', name: '台中市', lat: 24.15, lon: 120.67 },
+    { id: 'changhua', name: '彰化縣', lat: 24.07, lon: 120.54 },
+    { id: 'nantou', name: '南投縣', lat: 23.91, lon: 120.68 },
+    { id: 'yunlin', name: '雲林縣', lat: 23.71, lon: 120.54 },
+    { id: 'chiayi_c', name: '嘉義市', lat: 23.48, lon: 120.45 },
+    { id: 'chiayi_d', name: '嘉義縣', lat: 23.46, lon: 120.29 },
+    { id: 'tainan', name: '台南市', lat: 22.99, lon: 120.21 },
+    { id: 'kaohsiung', name: '高雄市', lat: 22.63, lon: 120.30 },
+    { id: 'pingtung', name: '屏東縣', lat: 22.67, lon: 120.49 },
+    { id: 'yilan', name: '宜蘭縣', lat: 24.75, lon: 121.75 },
+    { id: 'hualien', name: '花蓮縣', lat: 23.99, lon: 121.60 },
+    { id: 'taitung', name: '台東縣', lat: 22.76, lon: 121.14 },
+    { id: 'penghu', name: '澎湖縣', lat: 23.57, lon: 119.58 },
+    { id: 'kinmen', name: '金門縣', lat: 24.44, lon: 118.32 },
+    { id: 'lienchiang', name: '連江縣', lat: 26.16, lon: 119.95 }
+  ];
+  let weatherCityId = localStorage.getItem('cute_journal_v5_weather_city') || 'taipei';
+  let weatherCache = JSON.parse(localStorage.getItem('cute_journal_v5_weather_cache') || 'null');
+
+  function getWeatherIconAndDesc(code) {
+    if (code === 0) return { icon: '☀️', desc: '晴朗無雲' };
+    if (code <= 3) return { icon: '⛅', desc: '多雲時晴' };
+    if (code <= 48) return { icon: '🌫️', desc: '有霧偏潮' };
+    if (code <= 67 || (code >= 80 && code <= 82)) return { icon: '🌧️', desc: '有雨' };
+    if (code >= 95) return { icon: '⛈️', desc: '雷陣雨' };
+    return { icon: '🌤️', desc: '陰時多雲' };
+  }
+
+  function getOutfitAdvice(tMin, tMax, pop) {
+    const diff = tMax - tMin;
+    let outfit = '';
+    if (tMax <= 15) outfit = '🧥 寒冷低溫，建議穿羽絨外套或厚毛衣＋發熱衣保暖';
+    else if (tMax <= 20) outfit = '🧥 偏涼舒適，建議長袖上衣搭配針織衫或防風外套';
+    else if (tMax <= 26) outfit = '👕 氣候宜人，穿薄長袖或短袖搭配輕薄小外套即可';
+    else if (tMax <= 30) outfit = '👕 溫暖偏熱，建議透氣短袖與輕便下著，注意防曬補水';
+    else outfit = '🩳 炎熱高溫，建議涼感短袖與透氣衣物，外出務必防曬多喝水';
+
+    const notes = [];
+    if (diff >= 7) notes.push(`日夜溫差達 ${diff}°C，適合洋蔥式穿法`);
+    if (pop >= 60) notes.push(`降雨機率高（${pop}%），出門務必帶傘並留意鞋履防水`);
+    else if (pop >= 30) notes.push(`有局部陣雨可能（${pop}%），建議隨身攜帶摺疊傘`);
+    return notes.length > 0 ? `${outfit}；${notes.join('，')}。` : `${outfit}。`;
+  }
+
+  function updateWeatherBadgeUI() {
+    const row = document.getElementById('weatherRow');
+    const badge = document.getElementById('weatherBadge');
+    if (!row || !badge) return;
+    const isToday = currentDate === getLogicalToday();
+    if (!isToday || !weatherCache || !Array.isArray(weatherCache.days) || weatherCache.days.length === 0) {
+      row.style.display = 'none';
+      return;
+    }
+    const todayStr = getLogicalToday();
+    const d0 = weatherCache.days.find(d => d.date === todayStr) || weatherCache.days.at(0);
+    const cityObj = twCities.find(c => c.id === weatherCache.cityId) || twCities.at(0);
+    const info = getWeatherIconAndDesc(d0.code);
+    badge.textContent = `${cityObj.name} ${info.icon} ${d0.tMin}~${d0.tMax}°C｜☔ ${d0.pop}%`;
+    row.style.display = 'flex';
+  }
+
+  async function fetchWeatherForecast(isManual = false) {
+    const city = twCities.find(c => c.id === weatherCityId) || twCities.at(0);
+    const todayStr = getLogicalToday();
+    if (!isManual && weatherCache && weatherCache.cityId === city.id && weatherCache.baseDate === todayStr && (Date.now() - weatherCache.ts < 2 * 3600 * 1000)) {
+      updateWeatherBadgeUI();
+      return;
+    }
+    if (isManual) showSyncProgress(`🌤️ 正在取得${city.name}三日預報...`, 50);
+    try {
+      const apiUrl = ['https:/', '://open-meteo.com', 'v1', `forecast?latitude=${city.lat}&longitude=${city.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=3`].join('/');
+      const res = await fetch(apiUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const daily = data.daily;
+      if (daily && Array.isArray(daily.time)) {
+        const days = daily.time.map((dt, i) => ({
+          date: dt,
+          code: Number(daily.weather_code[i] || 0),
+          tMax: Math.round(Number(daily.temperature_2m_max[i] || 0)),
+          tMin: Math.round(Number(daily.temperature_2m_min[i] || 0)),
+          pop: Math.round(Number(daily.precipitation_probability_max[i] || 0))
+        }));
+        weatherCache = { cityId: city.id, baseDate: todayStr, ts: Date.now(), days };
+        localStorage.setItem('cute_journal_v5_weather_cache', JSON.stringify(weatherCache));
+        updateWeatherBadgeUI();
+        if (document.getElementById('weatherModal')?.classList.contains('active')) renderWeatherModalBody();
+        if (isManual) showSyncProgress(`✅ 已更新${city.name}最新三日預報！`, 100, 1800);
+      }
+    } catch (e) {
+      if (isManual) showSyncProgress('⚠️ 暫時無法連線取得氣象資料（離線中）', 100, 2400);
+    }
+  }
+
+  function renderWeatherModalBody() {
+    const body = document.getElementById('weatherModalBody');
+    if (!body) return;
+    if (!weatherCache || !Array.isArray(weatherCache.days) || weatherCache.days.length === 0) {
+      body.innerHTML = `<div style="text-align:center;padding:20px;color:var(--text-light);font-size:0.86rem;">🌐 尚無氣象快取資料，請確認網路連線後點擊上方「🔄 更新」。</div>`;
+      return;
+    }
+    const dayLabels = ['今日', '明日', '後日'];
+    body.innerHTML = weatherCache.days.map((d, idx) => {
+      const info = getWeatherIconAndDesc(d.code);
+      const advice = getOutfitAdvice(d.tMin, d.tMax, d.pop);
+      return `<div class="weather-day-card ${idx === 0 ? 'is-today' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.9rem;color:var(--text-brown);">
+          <span>${dayLabels[idx] || d.date}（${d.date.slice(5)}）${info.icon} ${info.desc}</span>
+          <span style="color:#2b6885;">${d.tMin}°C ～ ${d.tMax}°C｜☔ ${d.pop}%</span>
+        </div>
+        <div style="font-size:0.82rem;color:#6e5a50;margin-top:6px;line-height:1.5;">👔 ${advice}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function openWeatherModal() {
+    const sel = document.getElementById('weatherCitySelect');
+    if (sel) sel.innerHTML = twCities.map(c => `<option value="${c.id}" ${c.id === weatherCityId ? 'selected' : ''}>${c.name}</option>`).join('');
+    renderWeatherModalBody();
+    document.getElementById('weatherModal').classList.add('active');
+    pushModalState();
+    fetchWeatherForecast(false);
+  }
+
+  function changeWeatherCity(newId) {
+    weatherCityId = newId;
+    localStorage.setItem('cute_journal_v5_weather_city', weatherCityId);
+    fetchWeatherForecast(true);
+  }
 
     const govDates = getCachedGovHolidays();
     const lastCachedStr = govDates.length > 0 ? govDates[govDates.length - 1] : '';
@@ -1814,6 +1980,7 @@
     document.getElementById('guideModal')?.classList.remove('active');
     document.getElementById('shareCardModal')?.classList.remove('active');
     document.getElementById('milestoneModal')?.classList.remove('active');
+    document.getElementById('weatherModal')?.classList.remove('active');
     document.documentElement.classList.remove('modal-open-lock');
     document.body.classList.remove('modal-open-lock');
     if (modalHistoryPushed) {
@@ -2041,6 +2208,7 @@
     const streakTier = stInfo.streak >= 30 ? 'tier-5' : (stInfo.streak >= 14 ? 'tier-4' : (stInfo.streak >= 7 ? 'tier-3' : (stInfo.streak >= 3 ? 'tier-2' : 'tier-1')));
     streakEl.className = `streak-badge ${streakTier}`;
     streakEl.innerHTML = `<span class="streak-fire-icon">🔥</span>連續達標：${stInfo.streak} 天${shieldStr}${rescuedStr}`;
+    updateWeatherBadgeUI();
 
     const visionEl = document.getElementById('visionBannerDisplay');
     if (visionText) { visionEl.style.display = 'block'; visionEl.textContent = `🌈 願景初心：${visionText}`; }
@@ -3542,7 +3710,7 @@
   })();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js?v=journal-v5-3-2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=journal-v5-4').catch(() => {});
   }
 
   window.addEventListener('pageshow', () => {
@@ -3555,6 +3723,7 @@
   checkUrlSync();
   render();
   syncGovCalendar(false);
+  fetchWeatherForecast(false);
   autoCheckHeaderUpdate();
   window.addEventListener('scroll', () => {
     const btnTop = document.getElementById('btnBackTop');
