@@ -981,6 +981,56 @@
       localStorage.setItem('cute_journal_v4_gov_calendar', JSON.stringify(govCalendarMap));
       updateStorageUsageDisplay();
     }
+
+    const govDates = getCachedGovHolidays();
+    const lastCachedStr = govDates.length > 0 ? govDates[govDates.length - 1] : '';
+    const lastGovSyncTs = Number(localStorage.getItem('cute_journal_gov_last_sync') || 0);
+    if (!isManual && Date.now() - lastGovSyncTs < 24 * 3600 * 1000) {
+      updateLastHolidayDisplay();
+      return;
+    }
+    if (!isManual && lastCachedStr) {
+      const diffDays = (new Date(lastCachedStr + 'T00:00:00') - new Date(getLogicalToday() + 'T00:00:00')) / 86400000;
+      if (diffDays >= 365) { updateLastHolidayDisplay(); return; }
+    }
+    if (!isManual) localStorage.setItem('cute_journal_gov_last_sync', String(Date.now()));
+    if (isManual) showSyncProgress('🔄 正在連線 TaiwanCalendar 資料庫...', 45);
+    const curYear = new Date().getFullYear();
+    let updated = false, lastErr = '';
+    for (const y of [curYear, curYear + 1]) {
+      const urls = [
+        ['https:/', 'cdn.jsdelivr.net', 'gh', 'ruyut', 'TaiwanCalendar', 'data', `${y}.json`].join('/'),
+        ['https:/', ['raw', 'githubusercontent', 'com'].join('.'), 'ruyut', 'TaiwanCalendar', 'master', 'data', `${y}.json`].join('/')
+      ];
+      for (const u of urls) {
+        try {
+          const res = await fetch(u);
+          if (!res.ok) { lastErr = `HTTP ${res.status} (${y})`; continue; }
+          const arr = JSON.parse((await res.text()).replace(/^\uFEFF/, ''));
+          if (Array.isArray(arr) && arr.length > 0) {
+            arr.forEach(item => {
+              const cleanDate = String(item?.date || '').trim().replace(/-/g, '');
+              if (/^\d{8}$/.test(cleanDate)) {
+                const isHol = Boolean(item.isHoliday);
+                if (isHol !== isDefaultWeekendCompact(cleanDate)) govCalendarMap[cleanDate] = isHol;
+                else delete govCalendarMap[cleanDate];
+              }
+            });
+            updated = true;
+            break;
+          }
+        } catch (e) { lastErr = e.message || String(e); }
+      }
+    }
+    if (updated) {
+      localStorage.setItem('cute_journal_v4_gov_calendar', JSON.stringify(govCalendarMap));
+      updateStorageUsageDisplay();
+      render();
+    }
+    updateLastHolidayDisplay();
+    if (isManual) showSyncProgress(updated ? `✅ ${curYear}～${curYear + 1} 政府行事曆同步成功！` : `⚠️ 失敗原因：${lastErr || '無資料'}`, 100, 3500);
+  }
+
   const twCities = [
     { id: 'taipei', name: '台北市', lat: 25.04, lon: 121.56 },
     { id: 'newtaipei', name: '新北市', lat: 25.01, lon: 121.46 },
@@ -1032,7 +1082,6 @@
     else if (pop >= 30) notes.push(`有局部陣雨可能（${pop}%），建議隨身攜帶摺疊傘`);
     return notes.length > 0 ? `${outfit}；${notes.join('，')}。` : `${outfit}。`;
   }
-
   function updateWeatherBadgeUI() {
     const row = document.getElementById('weatherRow');
     const badge = document.getElementById('weatherBadge');
@@ -1059,7 +1108,7 @@
     }
     if (isManual) showSyncProgress(`🌤️ 正在取得${city.name}三日預報...`, 50);
     try {
-      const apiUrl = ['https:/', '://open-meteo.com', 'v1', `forecast?latitude=${city.lat}&longitude=${city.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=3`].join('/');
+      const apiUrl = ['https:/', ['api', 'open-meteo', 'com'].join('.'), 'v1', `forecast?latitude=${city.lat}&longitude=${city.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=3`].join('/');
       const res = await fetch(apiUrl);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -1117,55 +1166,6 @@
     weatherCityId = newId;
     localStorage.setItem('cute_journal_v5_weather_city', weatherCityId);
     fetchWeatherForecast(true);
-  }
-
-    const govDates = getCachedGovHolidays();
-    const lastCachedStr = govDates.length > 0 ? govDates[govDates.length - 1] : '';
-    const lastGovSyncTs = Number(localStorage.getItem('cute_journal_gov_last_sync') || 0);
-    if (!isManual && Date.now() - lastGovSyncTs < 24 * 3600 * 1000) {
-      updateLastHolidayDisplay();
-      return;
-    }
-    if (!isManual && lastCachedStr) {
-      const diffDays = (new Date(lastCachedStr + 'T00:00:00') - new Date(getLogicalToday() + 'T00:00:00')) / 86400000;
-      if (diffDays >= 365) { updateLastHolidayDisplay(); return; }
-    }
-    if (!isManual) localStorage.setItem('cute_journal_gov_last_sync', String(Date.now()));
-    if (isManual) showSyncProgress('🔄 正在連線 TaiwanCalendar 資料庫...', 45);
-    const curYear = new Date().getFullYear();
-    let updated = false, lastErr = '';
-    for (const y of [curYear, curYear + 1]) {
-      const urls = [
-        ['https:/', 'cdn.jsdelivr.net', 'gh', 'ruyut', 'TaiwanCalendar', 'data', `${y}.json`].join('/'),
-        ['https:/', ['raw', 'githubusercontent', 'com'].join('.'), 'ruyut', 'TaiwanCalendar', 'master', 'data', `${y}.json`].join('/')
-      ];
-      for (const u of urls) {
-        try {
-          const res = await fetch(u);
-          if (!res.ok) { lastErr = `HTTP ${res.status} (${y})`; continue; }
-          const arr = JSON.parse((await res.text()).replace(/^\uFEFF/, ''));
-          if (Array.isArray(arr) && arr.length > 0) {
-            arr.forEach(item => {
-              const cleanDate = String(item?.date || '').trim().replace(/-/g, '');
-              if (/^\d{8}$/.test(cleanDate)) {
-                const isHol = Boolean(item.isHoliday);
-                if (isHol !== isDefaultWeekendCompact(cleanDate)) govCalendarMap[cleanDate] = isHol;
-                else delete govCalendarMap[cleanDate];
-              }
-            });
-            updated = true;
-            break;
-          }
-        } catch (e) { lastErr = e.message || String(e); }
-      }
-    }
-    if (updated) {
-      localStorage.setItem('cute_journal_v4_gov_calendar', JSON.stringify(govCalendarMap));
-      updateStorageUsageDisplay();
-      render();
-    }
-    updateLastHolidayDisplay();
-    if (isManual) showSyncProgress(updated ? `✅ ${curYear}～${curYear + 1} 政府行事曆同步成功！` : `⚠️ 失敗原因：${lastErr || '無資料'}`, 100, 3500);
   }
 
   const datePicker = document.getElementById('datePicker');
@@ -2358,6 +2358,9 @@
         autoResizeTa(refInput);
       }
     }
+    updateQuote(false);
+    renderWeeklyReviewBanner();
+    checkMilestoneCompletion();
   }
   let marqueeMsgs = [], marqueeIdx = 0, marqueeTimer = null;
 
