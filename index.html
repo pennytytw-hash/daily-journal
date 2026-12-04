@@ -595,7 +595,7 @@
     <div style="margin-top:16px;padding-top:10px;border-top:1px dashed var(--border-dashed);display:flex;flex-direction:column;gap:8px;font-size:0.75rem;color:var(--text-light);">
       <button class="btn btn-mint btn-sm" style="width:100%;font-size:0.8rem;padding:7px 10px;" onclick="openGuideModal()">📖 操作手冊（快速上手指南）</button>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>版本：v5.4｜<span id="storageUsageText">空間計算中...</span></span>
+        <span>版本：v5.4.1｜<span id="storageUsageText">空間計算中...</span></span>
         <button class="btn btn-outline btn-sm" style="font-size:0.72rem;padding:4px 8px;" onclick="archiveOldDetails()">🗜️ 壓縮前年以前明細</button>
       </div>
       <button class="btn btn-outline btn-sm" style="width:100%;font-size:0.72rem;padding:5px 8px;" onclick="forceAppUpdate()">🔄 強制檢查更新（清除快取重載）</button>
@@ -644,7 +644,7 @@
     <div class="setting-section" style="line-height:1.65;font-size:0.84rem;">
       <h4>☀️ 每日打卡與首頁操作</h4>
       <ul style="margin:4px 0 0;padding-left:18px;">
-        <li><b>自動換日：</b>每天<b>凌晨 05:00</b> 自動帶入進行中專案的固定清單，熬夜夜貓族也能安心補打卡。</li>
+        <li><b>自動換日與補打卡：</b>每天<b>凌晨 05:00</b> 自動帶入進行中專案的固定清單；若前幾日忘記開啟，切換至該過去日期點擊「➕ 補入當日專案任務」即可補打卡。</li>
         <li><b>焦點置頂：</b>點擊任務左側 <b>☆</b> 可設為「今日焦點」置頂高亮，再點一次即可歸回原位。</li>
         <li><b>次數計數：</b>有設定目標次數的項目，點 <b>＋1</b> 累計進度，點擊數字（如 <code>1/3</code>）可手動輸入或歸零。</li>
         <li><b>能量與小結：</b>完成度旁可切換今日能量狀態（滿血／平穩／低電量）；清單最下方可寫下今日一句話小結。</li>
@@ -919,9 +919,46 @@
         }
         return item;
       });
-      localStorage.setItem('cute_journal_v3_records', JSON.stringify(allRecords));
+      setStorageIfChanged('cute_journal_v3_records', JSON.stringify(allRecords));
     }
     return allRecords[currentDate];
+  }
+
+  function findMatchedProjectForDate(dStr) {
+    if (dStr >= getLogicalToday() || archivedStats[dStr]) return null;
+    return [...projects]
+      .filter(p => p.startDate && p.startDate <= dStr && Array.isArray(p.items) && p.items.length > 0)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate))
+      .at(-1) || null;
+  }
+
+  function backfillMissedDayTasks(dStr) {
+    const targetProj = findMatchedProjectForDate(dStr);
+    if (!targetProj) { alert('找不到該日期對應的專案任務範本喔！'); return; }
+    if (Array.isArray(allRecords[dStr]) && allRecords[dStr].length > 0) return;
+    const now = Date.now();
+    allRecords[dStr] = targetProj.items.map((text, idx) => {
+      const isWk = Object.prototype.hasOwnProperty.call(weeklyTargets, text);
+      const tgt = isWk ? (weeklyTargets[text] || 1) : (fixedTargets[text] || 0);
+      const item = {
+        id: now + idx + Math.random(), text, note: '', completed: false, isFixed: true, isMit: false,
+        isWeekly: isWk, skipWeekend: isWk ? false : weekendSkipItems.includes(text),
+        projectId: targetProj.id, updatedAt: now
+      };
+      if (tgt > 0) {
+        item.targetCount = tgt;
+        if (isWk) {
+          const prog = getWeeklyProgressInWeek(dStr, text, targetProj.id);
+          item.curCount = Math.min(tgt, prog.maxCur);
+          item.completed = prog.anyDone || item.curCount >= tgt;
+        } else {
+          item.curCount = 0;
+        }
+      }
+      return item;
+    });
+    saveAll();
+    showSyncProgress(`➕ 已為 ${dStr} 補入「${targetProj.name}」任務（共 ${targetProj.items.length} 項）！`, 100, 2600);
   }
 
   (function initProjectsAndClean() {
@@ -1701,6 +1738,7 @@
     const cacheKey = `${pid}_${dataRevision}`;
     if (projStatsCache[cacheKey]) return projStatsCache[cacheKey];
     let activeDays = 0, sumRate = 0, totalDone = 0, totalTasks = 0;
+    const executedDateSet = new Set();
     const taskPerf = {};
     const projNotes = [];
     const projRefs = [];
@@ -1712,6 +1750,7 @@
       const doneCnt = pList.filter(t => t.completed).length;
       if (doneCnt > 0) {
         activeDays++;
+        executedDateSet.add(dStr);
         sumRate += (doneCnt / pList.length) * 100;
         totalDone += doneCnt;
         totalTasks += pList.length;
@@ -1734,6 +1773,7 @@
       const hit = arr.find(x => x.p === pid);
       if (hit && hit.t > 0 && hit.c > 0) {
         activeDays++;
+        executedDateSet.add(dStr);
         sumRate += (hit.c / hit.t) * 100;
         totalDone += hit.c;
         totalTasks += hit.t;
@@ -1742,8 +1782,30 @@
 
     Object.keys(allRecords).sort().forEach(dStr => checkDayList(dStr, allRecords[dStr]));
 
+    const projObj = projects.find(p => p.id === pid);
+    const sortedExecDates = Array.from(executedDateSet).sort();
+    const startStr = (projObj && projObj.startDate) ? projObj.startDate : (sortedExecDates.at(0) || '');
+    const todayStr = getLogicalToday();
+    const endStr = sortedExecDates.length > 0 && sortedExecDates.at(-1) > todayStr ? sortedExecDates.at(-1) : todayStr;
+    let spanDays = 0, gapDays = 0, holidayGapDays = 0;
+    if (startStr && startStr <= endStr) {
+      let cur = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      while (cur <= endD) {
+        const ds = cur.toLocaleDateString('en-CA');
+        if (ds < todayStr || executedDateSet.has(ds)) {
+          spanDays++;
+          if (!executedDateSet.has(ds)) {
+            if (isHolidayDate(ds)) holidayGapDays++;
+            else gapDays++;
+          }
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+
     const avgRate = activeDays > 0 ? Math.round(sumRate / activeDays) : 0;
-    const resObj = { activeDays, avgRate, totalDone, totalTasks, taskPerf, projNotes, projRefs };
+    const resObj = { activeDays, avgRate, totalDone, totalTasks, spanDays, gapDays, holidayGapDays, taskPerf, projNotes, projRefs };
     projStatsCache[cacheKey] = resObj;
     return resObj;
   }
@@ -2284,7 +2346,15 @@
       } else if (archivedStats[currentDate]) {
         listEl.innerHTML = `<li style="text-align:center;padding:24px 12px;color:var(--text-light);font-size:0.92rem;">🗜️ <b>${currentDate}</b> 的逐項明細已壓縮歸檔，統計數據仍完整保留於儀表板中。</li>`;
       } else {
-        listEl.innerHTML = `<li style="text-align:center;padding:24px 12px;color:var(--text-light);font-size:0.92rem;">📭 <b>${currentDate}</b> 沒有任務紀錄，不會自動產生新任務。</li>`;
+        const missedProj = findMatchedProjectForDate(currentDate);
+        listEl.innerHTML = missedProj
+          ? `<li style="text-align:center;padding:24px 12px;color:var(--text-light);font-size:0.9rem;line-height:1.6;">
+              📭 <b>${currentDate}</b> 沒有任務紀錄（可能當日未開啟小手帳）
+              <div style="margin-top:10px;">
+                <button class="btn btn-mint btn-sm" onclick="backfillMissedDayTasks('${currentDate}')">➕ 補入當日專案任務（補打卡）</button>
+              </div>
+            </li>`
+          : `<li style="text-align:center;padding:24px 12px;color:var(--text-light);font-size:0.92rem;">📭 <b>${currentDate}</b> 沒有任務紀錄，不會自動產生新任務。</li>`;
       }
     } else {
       const displayList = tasks
@@ -2748,6 +2818,28 @@
         moodStory = `統計顯示你在 <b>⛅ 平穩</b> 日的平均達成率為 <b>${mRate}%</b>，不疾不徐的節奏最長久！`;
       }
       insightMsg += `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #e6cf8b;">⚡ <b>能量洞察：</b>${moodStory}</div>`;
+    }
+
+    let recentWorkGaps = 0, maxConsecGap = 0, curConsecGap = 0;
+    const minValidDate = validStatDates.at(0) || '';
+    if (minValidDate) {
+      for (let off = 1; off <= 14; off++) {
+        const ds = getLogicalToday(off);
+        if (ds < minValidDate) break;
+        const info = dayMap[ds];
+        const hasDone = info && info.total > 0 && info.done > 0;
+        if (!hasDone && !isHolidayDate(ds)) {
+          recentWorkGaps++;
+          curConsecGap++;
+          if (curConsecGap > maxConsecGap) maxConsecGap = curConsecGap;
+        } else {
+          curConsecGap = 0;
+        }
+      }
+    }
+    if (recentWorkGaps >= 3) {
+      const gapDetail = maxConsecGap >= 2 ? `（含連續中斷 ${maxConsecGap} 天）` : '';
+      insightMsg += `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #e6cf8b;">⏸️ <b>節奏觀察：</b>近 14 個應執行日中共有 <b>${recentWorkGaps} 天</b>空白未打卡${gapDetail}；若覺得目前目標門檻略高，可適度調降次數或善用「🌧️ 低電量」減壓喔！</div>`;
     }
 
     let html = `<div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;margin-bottom:6px;">
@@ -3214,9 +3306,13 @@
       tierPrompt = '這階段完成率偏低，代表原本目標門檻過高。請根據以上數據與筆記，幫我大幅降低執行門檻、刪減負擔過重的項目，設計一套輕鬆無痛重新出發的新清單。';
     }
 
+    const spanLine = stats.spanDays > 0
+      ? `• 期間穩定度：歷時 ${stats.spanDays} 個日曆天，實際執行 ${stats.activeDays} 天（平日中斷 ${stats.gapDays} 天、休假未計 ${stats.holidayGapDays} 天）\n`
+      : '';
     let report = `🎯 【階段目標結算與下一階段規劃報告】\n`;
     report += `• 專案名稱：${proj.name}\n`;
     report += `• 設定週期：${proj.targetDays || stats.activeDays} 天（實際執行 ${stats.activeDays} 天）\n`;
+    report += spanLine;
     report += `• 期間平均達成率：${stats.avgRate}%（累計完成 ${stats.totalDone}/${stats.totalTasks} 項）\n\n`;
     if (taskLines) report += `【各項任務執行表現】\n${taskLines}\n\n`;
     if (recentNotes) report += `【期間執行筆記重點】\n${recentNotes}\n\n`;
@@ -3718,7 +3814,7 @@
   })();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js?v=journal-v5-4').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=journal-v5-4-1').catch(() => {});
   }
 
   window.addEventListener('pageshow', () => {
