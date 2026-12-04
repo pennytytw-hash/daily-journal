@@ -1144,14 +1144,19 @@
       const info = getWeatherIconAndDesc(d.code);
       const advice = getOutfitAdvice(d.tMin, d.tMax, d.pop);
       return `<div class="weather-day-card ${idx === 0 ? 'is-today' : ''}">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.9rem;color:var(--text-brown);">
-          <span>${dayLabels[idx] || d.date}（${d.date.slice(5)}）${info.icon} ${info.desc}</span>
-          <span style="color:#2b6885;">${d.tMin}°C ～ ${d.tMax}°C｜☔ ${d.pop}%</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:800;font-size:0.94rem;color:var(--text-brown);">
+          <span style="white-space:nowrap;">${dayLabels[idx] || d.date} <span style="font-size:0.82rem;color:var(--text-light);font-weight:700;">(${d.date.slice(5)})</span></span>
+          <span style="white-space:nowrap;">${info.icon} ${info.desc}</span>
         </div>
-        <div style="font-size:0.82rem;color:#6e5a50;margin-top:6px;line-height:1.5;">👔 ${advice}</div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <span style="background:#fff;border:1px solid #d5e7f0;color:#2b6885;font-size:0.8rem;font-weight:700;padding:2px 9px;border-radius:10px;white-space:nowrap;">🌡️ ${d.tMin}°C ～ ${d.tMax}°C</span>
+          <span style="background:#fff;border:1px solid #d5e7f0;color:#2b6885;font-size:0.8rem;font-weight:700;padding:2px 9px;border-radius:10px;white-space:nowrap;">☔ 降雨 ${d.pop}%</span>
+        </div>
+        <div style="font-size:0.82rem;color:#6e5a50;margin-top:7px;padding-top:7px;border-top:1px dashed #e6dcd2;line-height:1.52;">👔 ${advice}</div>
       </div>`;
     }).join('');
   }
+
 
   function openWeatherModal() {
     const sel = document.getElementById('weatherCitySelect');
