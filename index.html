@@ -600,7 +600,7 @@
     <div style="margin-top:16px;padding-top:10px;border-top:1px dashed var(--border-dashed);display:flex;flex-direction:column;gap:8px;font-size:0.75rem;color:var(--text-light);">
       <button class="btn btn-mint btn-sm" style="width:100%;font-size:0.8rem;padding:7px 10px;" onclick="openGuideModal()">📖 操作手冊（快速上手指南）</button>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-        <span>版本：v5.4.2｜<span id="storageUsageText">空間計算中...</span></span>
+        <span>版本：v5.4.3｜<span id="storageUsageText">空間計算中...</span></span>
         <button class="btn btn-outline btn-sm" style="font-size:0.72rem;padding:4px 8px;" onclick="archiveOldDetails()">🗜️ 壓縮前年以前明細</button>
       </div>
       <button class="btn btn-outline btn-sm" style="width:100%;font-size:0.72rem;padding:5px 8px;" onclick="forceAppUpdate()">🔄 強制檢查更新（清除快取重載）</button>
@@ -3313,6 +3313,25 @@
       tierPrompt = '這階段完成率偏低，代表原本目標門檻過高。請根據以上數據與筆記，幫我大幅降低執行門檻、刪減負擔過重的項目，設計一套輕鬆無痛重新出發的新清單。';
     }
 
+    const dailyDetailLines = Object.keys(allRecords).sort().map(dStr => {
+      const pList = (allRecords[dStr] || []).filter(t => t.projectId === pid && isDailyCountedTask(t, dStr));
+      if (pList.length === 0) return '';
+      const doneCnt = pList.filter(t => t.completed).length;
+      if (doneCnt === 0) return '';
+      const dayPct = Math.round((doneCnt / pList.length) * 100);
+      const moodStr = dailyMoods[dStr] ? `｜狀態：${getMoodLabel(dailyMoods[dStr])}` : '';
+      const undone = pList.filter(t => !t.completed);
+      const undoneStr = undone.length > 0
+        ? `｜未完成：${undone.map(t => {
+            const cnt = (t.targetCount && t.targetCount > 0) ? `(${t.curCount || 0}/${t.targetCount})` : '';
+            const n = t.note ? `[${t.note}]` : '';
+            return `${t.text}${cnt}${n}`;
+          }).join('、')}`
+        : '';
+      const refStr = dailyReflections[dStr] ? `｜小結：${dailyReflections[dStr]}` : '';
+      return `- ${dStr}：達成 ${dayPct}% (${doneCnt}/${pList.length})${moodStr}${undoneStr}${refStr}`;
+    }).filter(Boolean).join('\n');
+
     const spanLine = stats.spanDays > 0
       ? `• 期間穩定度：歷時 ${stats.spanDays} 個日曆天，實際執行 ${stats.activeDays} 天（平日中斷 ${stats.gapDays} 天、休假未計 ${stats.holidayGapDays} 天）\n`
       : '';
@@ -3322,14 +3341,15 @@
     report += spanLine;
     report += `• 期間平均達成率：${stats.avgRate}%（累計完成 ${stats.totalDone}/${stats.totalTasks} 項）\n\n`;
     if (taskLines) report += `【各項任務執行表現】\n${taskLines}\n\n`;
+    if (dailyDetailLines) report += `【期間每日執行、能量狀態與未達成明細】\n${dailyDetailLines}\n\n`;
     if (recentNotes) report += `【期間執行筆記重點】\n${recentNotes}\n\n`;
     if (recentRefs) report += `【期間每日小結】\n${recentRefs}\n\n`;
     report += `【給 AI 的規劃指令】\n${tierPrompt}\n`;
     report += `請直接輸出純文字新清單，依照一日從早到晚（晨間→白天→晚間）的執行流程順序排列。第一行請固定輸出建議執行週期（如：[週期:21天]），第二行起每行一項任務，每項控制在 12 字以內（只寫核心行動與量化數字），不要加任何編號、符號、標題或額外說明文字。`;
 
-    navigator.clipboard.writeText(report).then(() => {
+    writeClipboardSafe(report).then(() => {
       closeAllModals();
-      alert('📋 階段結算報告已複製！直接貼給 AI 討論並產生下一階段新清單吧！');
+      alert('📋 階段結算報告已複製（含每日狀態與未達成明細）！直接貼給 AI 討論並產生下一階段新清單吧！');
     });
   }
   
@@ -3338,15 +3358,40 @@
     if (!p || p.days === 0) { alert('該區間目前沒有紀錄喔！'); return; }
     const projTitle = selectedStatsProj === 'ALL' ? '全部目標專案' : (projects.find(x => x.id === selectedStatsProj)?.name || '');
     const rate = Math.round((p.done / p.total) * 100);
-    let text = `📊 【${projTitle} - ${p.label}】階段性覆盤報告\n• 累計執行天數：${p.days} 天｜總達成率：${rate}% (${p.done}/${p.total} 項)\n\n【每日執行摘要與筆記】\n`;
+    const missedCountMap = {};
+    let dailyLines = '';
+
     p.logs.forEach(item => {
-      const dayPct = Math.round((item.doneCnt / (item.totCnt || item.list.length)) * 100);
-      const notes = item.list.filter(t => t.note).map(t => `${t.text}(${t.note})`).join('；');
+      const tot = item.totCnt || item.list.length;
+      const dayPct = tot > 0 ? Math.round((item.doneCnt / tot) * 100) : 0;
+      const undoneItems = item.list.filter(t => !t.completed);
+      undoneItems.forEach(t => {
+        missedCountMap[t.text] = (missedCountMap[t.text] || 0) + 1;
+      });
+      const undoneStr = undoneItems.length > 0
+        ? `｜未完成：${undoneItems.map(t => {
+            const cnt = (t.targetCount && t.targetCount > 0) ? `(${t.curCount || 0}/${t.targetCount})` : '';
+            const n = t.note ? `[${t.note}]` : '';
+            return `${t.text}${cnt}${n}`;
+          }).join('、')}`
+        : '';
+      const moodStr = dailyMoods[item.dateStr] ? `｜狀態：${getMoodLabel(dailyMoods[item.dateStr])}` : '';
+      const doneNotes = item.list.filter(t => t.completed && t.note).map(t => `${t.text}(${t.note})`).join('；');
+      const notesStr = doneNotes ? `｜完成筆記：${doneNotes}` : '';
       const refStr = dailyReflections[item.dateStr] ? `｜小結：${dailyReflections[item.dateStr]}` : '';
-      text += `- ${item.dateStr}：達成 ${dayPct}% (${item.doneCnt}/${item.list.length})${notes ? `｜筆記：${notes}` : ''}${refStr}\n`;
+      dailyLines += `- ${item.dateStr}：達成 ${dayPct}% (${item.doneCnt}/${tot})${moodStr}${undoneStr}${notesStr}${refStr}\n`;
     });
-    text += `\n請根據這份專案統計、執行穩定度與筆記內容，給予深度覆盤回饋與下一階段目標調整建議！`;
-    navigator.clipboard.writeText(text).then(() => alert(`📋 已複製「${projTitle} - ${p.label}」完整報告！`));
+
+    const missedRank = Object.entries(missedCountMap)
+      .sort((a, b) => b.at(1) - a.at(1))
+      .map(([name, cnt]) => `- ${name}：未完成 ${cnt} 天`)
+      .join('\n');
+
+    let text = `📊 【${projTitle} - ${p.label}】階段性覆盤報告\n• 累計執行天數：${p.days} 天｜總達成率：${rate}% (${p.done}/${p.total} 項)\n`;
+    if (missedRank) text += `\n【期間未達成項目彙整】\n${missedRank}\n`;
+    text += `\n【每日執行狀況、未完成明細與筆記】\n${dailyLines}`;
+    text += `\n請根據這份專案統計、未達成項目分布與筆記內容，給予深度覆盤回饋，並針對常卡關的項目提供具體調整建議！`;
+    writeClipboardSafe(text).then(() => alert(`📋 已複製「${projTitle} - ${p.label}」完整報告（含未完成明細）！`));
   }
 
   function refreshProjSelect() {
@@ -3850,7 +3895,7 @@
   })();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js?v=journal-v5-4-2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=journal-v5-4-3').catch(() => {});
   }
 
   window.addEventListener('pageshow', () => {
